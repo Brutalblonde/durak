@@ -409,7 +409,12 @@ function schedule(){
  clearTimeout(timer)
  if(!splash.open&&!paused&&cfg.auto&&!$('popup').open&&!g.end&&g.turn!==0)timer=setTimeout(computer,g.turn<0?cfg.delay*1.35:cfg.delay)
 }
-function refresh(){g=line[run.pos];selected=[];hinted=false;why='';render();save();schedule();animated=false}
+let previousTap=null
+const coach=document.querySelector('.coach')
+document.addEventListener('click',e=>{
+ if(!e.target.closest('#mine button'))previousTap=null
+},true)
+function refresh(){previousTap=null;coach.style.minHeight='';g=line[run.pos];selected=[];hinted=false;why='';render();save();schedule();animated=false}
 function reason(k){
  return ({
  forced:T('Nothing beats this card. Take the table.','Крыть нечем. Придётся взять всё со стола.'),
@@ -540,11 +545,11 @@ function render(){
  if(g.b&&selected.length){
  let extra=legal(g).some(c=>batchOK(g,[...selected,c]))
  const picked=selected.map(cn).join(' ')
- const instructions=g.p.length?T('Press Throw in to play.','Нажмите «Подкинуть».'):T('Press Attack to play.','Нажмите «Атака».')
+ const instructions=g.p.length?T('Press Throw in to play.','Нажмите «Подкинуть».'):T('Press Attack or double-tap one card to play it alone.','Нажмите «Атака» или дважды нажмите одну карту, чтобы сыграть только ею.')
  info=(why?why+' ':'')+picked+' · '+instructions
  if(hinted)info+=' '+advice()
  else if(cfg.help===0&&extra)info+=' '+(g.p.length?T('You can add another matching card.','Можно добавить ещё одну подходящую карту.'):T('Select more of this rank to attack together.','Добавьте карты того же достоинства для общей атаки.'))
- }else if(cfg.help===0&&g.b&&!g.p.length)info+=T(' Select a card, then press Attack.',' Выберите карту и нажмите «Атака».')
+ }else if(cfg.help===0&&g.b&&!g.p.length)info+=T(' Double-click one card to play it, or select cards and press Attack.',' Дважды нажмите карту, чтобы сыграть ею, или выберите карты и нажмите «Атака».')
  }
  $('title').textContent=title;$('info').textContent=info;$('info').hidden=!info
  $('status').textContent=g.end?T('Result','Итог'):who(g.a)+' → '+who(g.b)+' · '+g.p.length+'/'+g.limit+(g.turn>=0?T(' · Turn ',' · Ходит ')+who(g.turn):'')
@@ -591,7 +596,7 @@ $('prefs').onclick=()=>{
 $('rules').onclick=()=>{
  let tips=T([
  'Once the stock is empty, get rid of all your cards. The last player with cards is the durak. If everyone finishes together, it’s a draw.',
- 'Select one or more attacking cards, then press Attack or Throw in, or tap the highlighted table. Tap again to deselect. When opening, a different rank replaces your selection. Defend one card at a time. Gold borders show legal moves, mint marks a suggestion and white marks your selection.',
+ 'Select one or more attacking cards, then press Attack or Throw in, or tap the highlighted table. Double-click or double-tap a legal card to play it alone, even with other cards selected. A slower second tap deselects it. When opening, a different rank replaces your selection. Defend one card at a time. Gold borders show legal moves, mint marks a suggestion and white marks your selection.',
  'Ranks rise from 6 through 7, 8, 9, 10, J, Q, K to A. The exposed card determines trump and is drawn last. With six players, the last dealt card sets trump. Lowest dealt trump leads, or a random player if none was dealt.',
  'Lead any card. The defender covers with a higher card of that suit or a trump against a non-trump. Only a higher trump beats a trump. Covers appear on top, shifted right.',
  'Add cards matching any rank played, including covers. The limit is six attacks or the defender’s starting hand size if smaller. Pass to let others try. Everyone passing ends the bout.',
@@ -602,7 +607,7 @@ $('rules').onclick=()=>{
  'Undo pauses at the previous action. Use Redo to replay it or Resume to play a different line. Restart reuses the deal. Each completed attempt counts once.'
  ],[
  'Когда колода закончится, избавьтесь от всех карт. Последний игрок с картами — дурак. Если все закончили одновременно, объявляется ничья.',
- 'Выберите одну или несколько карт для атаки и нажмите «Атака», «Подкинуть» или на подсвеченный стол. Повторное нажатие снимает выбор. В начале атаки карта другого достоинства заменяет выбранные карты. Отбивайтесь по одной карте. Золотая рамка — допустимый ход, мятная — совет, белая — ваш выбор.',
+ 'Выберите одну или несколько карт для атаки и нажмите «Атака», «Подкинуть» или на подсвеченный стол. Два быстрых нажатия на допустимую карту разыгрывают только её, даже если выбраны другие карты. Нажатие с паузой снимает выбор. В начале атаки карта другого достоинства заменяет выбранные карты. Отбивайтесь по одной карте. Золотая рамка — допустимый ход, мятная — совет, белая — ваш выбор.',
  'Карты по старшинству — 6, 7, 8, 9, 10, В, Д, К, Т. Открытая карта определяет козырную масть и добирается последней. Вшестером козырь определяет последняя розданная карта. Первым ходит обладатель младшего козыря. Если козырей нет, ход выбирается случайно.',
  'Ходите с любой карты. Кройте старшей картой той же масти или козырем против некозырной карты. Козырь бьётся только старшим козырем. Карты защиты лежат сверху со сдвигом вправо.',
  'Подкидывать можно карты тех же достоинств, что и на столе, включая карты защиты. Максимум шесть карт атаки, но не больше, чем было у защищающегося в начале хода. Пас передаёт очередь другим. Когда все пасуют, ход завершается.',
@@ -642,7 +647,13 @@ $('review').onclick=()=>{
 }
 $('mine').onclick=e=>{
  let el=e.target.closest('button');if(!el||paused||g.end||g.turn!==0)return
- let c=+el.dataset.id
+ const c=Number(el.dataset.id)
+ // Selection redraws the hand, so match the card ID across clicks instead of relying on a persistent button.
+ const now=e.timeStamp
+ const twice=previousTap?.card===c&&previousTap.state===g&&now>=previousTap.at&&now-previousTap.at<=400
+ previousTap=twice?null:{card:c,state:g,at:now}
+ if(twice&&legal(g).includes(c)){advance(c);return}
+ coach.style.minHeight=coach.offsetHeight+'px'
  if(g.b){
   hinted=false
   if(selected.includes(c)){selected=selected.filter(x=>x!==c);why=''}
@@ -650,10 +661,10 @@ $('mine').onclick=e=>{
    selected=[c];why=''
   }else if(batchOK(g,[...selected,c])){
    selected.push(c);why=''
-  }else why=selected.length+g.p.length>=g.limit?T('Attack limit reached.','Достигнут лимит атаки.'):!g.p.length?T('Lead with just one rank. Tap a selected card to remove it.','Для первого хода выберите одно достоинство. Повторное нажатие снимает выбор.'):explain(c)
+  }else why=selected.length+g.p.length>=g.limit?T('Attack limit reached.','Достигнут лимит атаки.'):!g.p.length?T('Lead with just one rank. Tap a selected card to remove it.','Для первого хода выберите одно достоинство. Два быстрых нажатия на допустимую карту разыгрывают только её, даже если выбраны другие карты. Нажатие с паузой снимает выбор.'):explain(c)
   render();return
  }
- if(c===selected[0]&&legal(g).includes(c)){advance(c);return}
+ if(c===selected[0]){selected=[];why='';render();return}
  selected=[c];why=cfg.help===0||hinted?explain(c):!legal(g).includes(c)?T('That card cannot be played.','Этой картой нельзя сыграть.'):''
  render()
 }
@@ -675,7 +686,7 @@ $('full').onclick=async()=>{
  }catch{document.body.classList.toggle('compact');window.scrollTo(0,0)}
 }
 let resizeTimer
-window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(render,100)})
+window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{coach.style.minHeight='';render()},100)})
 const splash=$('splash')
 let introTimer
 splash.showModal()
