@@ -322,11 +322,83 @@ function advise(v,level=2,roll=0){
  return [c,hand.length===1&&!stock?'exit':v.take?'shed':level===2&&risk(c)===0?'certain':level===2&&weakSuit(c)?'weak':late&&level===2?'late':p.length?'match':pair(c)?'pair':tr(c)?'trump':'lead']
 }
 
+// Two remaining hands can be reconstructed from visible cards once the stock is empty.
+// Explore both players' replies with a fixed work budget so replays stay deterministic.
+function planFinish(v,fallback){
+ const rest=deck().filter(c=>!v.discard.includes(c)&&!v.hand.includes(c)&&!v.p.flat().includes(c))
+ const rival=v.sizes.reduce((s,n,i)=>s+(i!==v.i?n:0),0)
+ if(rest.length!==rival||!rival)return fallback
+ const weight=c=>rank(c)+(suit(c)===v.t?12:0)
+ let budget=2000,bestMove=fallback
+ const stop={}
+ function visit(h,a,p,take,limit,depth,alpha,beta,root=false){
+  if(--budget<0)throw stop
+  let b=1-a,def=!take&&p.some(r=>r.length===1),i=def?b:a
+  let moves=def?h[b].filter(c=>beats(c,p.find(r=>r.length===1)[0],v.t)):
+   p.length>=limit?[]:h[a].filter(c=>!p.length||p.flat().some(x=>rank(x)===rank(c)))
+  if(!def&&p.length&&!moves.length){
+   if(take){h=h.slice();h[b]=h[b].concat(p.flat())}
+   if(!h[0].length||!h[1].length)return !h[0].length&&!h[1].length?0:!h[0].length?1000+depth:-1000-depth
+   return visit(h,take?a:b,[],false,Math.min(6,h[take?b:a].length),depth,alpha,beta)
+  }
+  if(!depth){
+   const strength=row=>row.reduce((s,c)=>s+weight(c)-10,0)
+   return strength(h[0])-strength(h[1])+(i===0?2:-2)
+  }
+  moves.sort((x,y)=>weight(x)-weight(y))
+  if(def)moves.push('take')
+  else if(p.length)moves.push('pass')
+  if(root&&moves.includes(bestMove))moves.unshift(...moves.splice(moves.indexOf(bestMove),1))
+  let value=i?Infinity:-Infinity,pick
+  for(let m of moves){
+   let hands=h.slice(),pairs=p.slice(),nextTake=take,cap=limit
+   if(m==='take')nextTake=true
+   else if(m==='pass')cap=p.length
+   else{
+    hands[i]=h[i].filter(c=>c!==m)
+    if(def){let k=p.findIndex(r=>r.length===1);pairs[k]=[p[k][0],m]}
+    else pairs.push([m])
+   }
+   let score=visit(hands,a,pairs,nextTake,cap,depth-1,alpha,beta)
+   if(i?score<value:score>value){value=score;pick=m}
+   if(i)beta=Math.min(beta,value);else alpha=Math.max(alpha,value)
+   if(beta<=alpha)break
+  }
+  if(root)bestMove=pick
+  return value
+ }
+ try{for(let depth=2;depth<=12;depth+=2){
+  let score=visit([v.hand,rest],v.def?1:0,v.p,v.take,v.limit,depth,-Infinity,Infinity,true)
+  if(Math.abs(score)>=1000)break
+ }}catch(e){if(e!==stop)throw e}
+ return bestMove
+}
+function botMove(v,level,roll){
+ const {opts,hand,p,def,t,stock}=v
+ if(!opts.length)return def?'take':'pass'
+ if(level===0){
+  if(stock&&def&&roll<.15)return 'take'
+  if(!def&&p.length&&roll<.30)return 'pass'
+  return opts[Math.floor((roll*13%1)*opts.length)]
+ }
+ if(level===1){
+  if(stock&&def&&p.length===1&&roll<.07)return 'take'
+  if(stock&&!def&&p.length&&roll<.18)return 'pass'
+  if(roll<.46)return opts[Math.floor((roll*17%1)*opts.length)]
+ }
+ const normal=advise(v,1)[0]
+ if(level<3)return normal
+ if(!stock&&v.sizes.filter((n,j)=>n>0||j===v.b||j===v.i).length===2&&36-v.discard.length<=12)
+  return planFinish(v,normal)
+ return advise(v,2)[0]
+}
+
+
 // Presentation and local replay
 const $=id=>document.getElementById(id),suits='♣♦♠♥',key='durak.practice.v2'
 let cfg={seconds:15,ru:false,n:2,level:1,help:0,open:false,auto:true,delay:900,motion:true,speed:260,sound:false},records=[],run,line,g,timer,selected=[],hinted=false,why='',paused=false,audioCtx,animated=false
 const T=(a,b)=>cfg.ru?b:a,rankName=c=>T('6 7 8 9 10 J Q K A','6 7 8 9 10 В Д К Т').split(' ')[rank(c)],cn=c=>rankName(c)+suits[suit(c)],who=i=>i===0?T('You','Вы'):T('Bot ','Бот ')+i
-const levels=()=>T(['Easy','Medium','Hard'],['Лёгкий','Средний','Сложный']),modes=()=>T(['Beginner','Intermediate','Advanced'],['Новичок','Средний','Продвинутый'])
+const levels=()=>T(['Easy','Medium','Hard','Expert'],['Лёгкий','Средний','Сложный','Эксперт']),modes=()=>T(['Beginner','Intermediate','Advanced'],['Новичок','Средний','Продвинутый'])
 const summary=i=>who(i)+' · '+g.h[i].length
 const id=()=>Date.now()+'-'+Math.random()
 function save(){
@@ -371,7 +443,7 @@ function beep(){
 document.addEventListener('click',()=>{if(cfg.sound&&window.AudioContext){audioCtx??=new AudioContext();audioCtx.resume()}})
 function computer(){
  if(g.end||g.turn===0)return
- advance(g.turn<0?'resolve':advise(view(g),run.level,random(run.seed+g.step*7919)())[0])
+ advance(g.turn<0?'resolve':botMove(view(g),run.level,random(run.seed+g.step*7919)()))
 }
 let clockState, clockDuration, leftMs=0, lastTick=null, clockHandle, shownSeconds
 function clockSync(){
@@ -574,8 +646,21 @@ function options(id,label,items,current,values=items.map((_,i)=>i)){
 }
 function toggle(id,label){return '<label>'+label+'<input id="o'+id+'" type="checkbox" '+(cfg[id]?'checked':'')+'></label>'}
 $('new').onclick=()=>{
- modal(T('New game','Новая игра'),options('n',T('Players including you','Игроков с вами'),[2,3,4,5,6],cfg.n,[2,3,4,5,6])+options('level',T('Bot difficulty','Сила ботов'),levels(),cfg.level)+options('help',T('Assistance','Подсказки'),modes(),cfg.help)+timeOptions()+
+ modal(T('New game','Новая игра'),options('n',T('Players including you','Игроков с вами'),[2,3,4,5,6],cfg.n,[2,3,4,5,6])+options('level',T('Bot difficulty','Сила ботов'),levels(),cfg.level)+
+ '<p id="levelInfo"></p>'+ options('help',T('Assistance','Подсказки'),modes(),cfg.help)+timeOptions()+
  '<label>'+T('Deal number','Номер раздачи')+'<input id="seed" type="number" min="0" max="4294967295" inputmode="numeric" placeholder="'+T('Random','Случайный')+'"></label><p>'+T('Current deal','Текущая раздача')+' · '+run.seed+'</p><button class="primary" id="deal">'+T('Deal cards','Раздать карты')+'</button>')
+ const explainLevel=()=>$('levelInfo').textContent=T([
+ 'Easy plays casually and often misses chances to attack or defend.',
+ 'Medium usually plays strategically, but sometimes misses a throw-in or spends a strong card early.',
+ 'Hard saves trumps, looks for pairs and defends efficiently.',
+ 'Expert tracks public cards and plans several moves ahead in close two-player endgames.'
+ ],[
+ 'Лёгкий бот часто упускает возможность подкинуть или отбиться.',
+ 'Средний бот обычно играет обдуманно, но иногда упускает подкид или рано тратит сильную карту.',
+ 'Сложный бот бережёт козыри, ищет пары и экономно отбивается.',
+ 'Эксперт запоминает открытые карты и в конце игры вдвоём просчитывает несколько ходов вперёд.'
+ ])[+$('olevel').value]
+ $('olevel').onchange=explainLevel;explainLevel()
  $('deal').onclick=()=>{
  if(!$('seed').reportValidity())return
  for(let k of ['n','level','help','seconds'])cfg[k]=+$('o'+k).value
